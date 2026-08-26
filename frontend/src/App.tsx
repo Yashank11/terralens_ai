@@ -10,7 +10,7 @@ import { ReportModal } from './components/ReportModal';
 import type { LocationInfo, AnalysisResponse, TimelineResponse, ChangeFeedItem, LeaderboardItem, DailyBriefing } from './types';
 import { RefreshCw } from 'lucide-react';
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8000/api';
+const API_BASE = 'https://terralens-ai.onrender.com/api';
 
 export function App() {
   const [location, setLocation] = useState<LocationInfo>({
