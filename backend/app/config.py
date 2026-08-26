@@ -2,7 +2,7 @@ import os
 
 class Settings:
     PROJECT_NAME: str = "TerraLens AI — Global Change Detection Engine"
-    version: str = "1.0.0"
+    VERSION: str = "1.0.0"
     
     # API Keys loaded from environment variables
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
