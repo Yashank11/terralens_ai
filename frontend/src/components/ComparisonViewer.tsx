@@ -1,204 +1,176 @@
-import React, { useState, useEffect } from 'react';
-import { Sliders, Columns, RefreshCw, Eye, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { CVResults } from '../types';
 
-interface ComparisonViewerProps {
+type Mode = 'swipe' | 'lens' | 'split' | 'blink';
+
+interface Props {
   beforeImg: string;
   afterImg: string;
   cvResults: CVResults | null;
   fromDate: string;
   toDate: string;
+  loading: boolean;
 }
 
-export const ComparisonViewer: React.FC<ComparisonViewerProps> = ({
-  beforeImg,
-  afterImg,
-  cvResults,
-  fromDate,
-  toDate
-}) => {
-  const [mode, setMode] = useState<'slider' | 'side' | 'flicker'>('slider');
-  const [sliderPos, setSliderPos] = useState<number>(50);
-  const [showMask, setShowMask] = useState<boolean>(true);
-  const [flickerState, setFlickerState] = useState<'before' | 'after'>('before');
-  const [flickerSpeed, setFlickerSpeed] = useState<number>(600);
+const Tag: React.FC<{ children: React.ReactNode; tone: 'before' | 'after'; className?: string }> = ({ children, tone, className = '' }) => (
+  <div className={`absolute font-mono text-[10px] font-bold tracking-widest uppercase px-2 py-1 rounded-[2px] ${tone === 'before' ? 'bg-bone text-ink' : 'bg-signal text-ink'} ${className}`}>{children}</div>
+);
+
+export const ComparisonViewer: React.FC<Props> = ({ beforeImg, afterImg, cvResults, fromDate, toDate, loading }) => {
+  const [mode, setMode] = useState<Mode>('swipe');
+  const [pos, setPos] = useState(50);
+  const [lens, setLens] = useState({ x: 50, y: 50 });
+  const [lensSize, setLensSize] = useState(160);
+  const [mask, setMask] = useState(false);
+  const [boxes, setBoxes] = useState(true);
+  const [blinkB, setBlinkB] = useState(true);
+  const [speed, setSpeed] = useState(700);
+  const ref = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
 
   useEffect(() => {
-    if (mode !== 'flicker') return;
-    const interval = setInterval(() => {
-      setFlickerState((prev) => (prev === 'before' ? 'after' : 'before'));
-    }, flickerSpeed);
-    return () => clearInterval(interval);
-  }, [mode, flickerSpeed]);
+    if (mode !== 'blink') return;
+    const t = setInterval(() => setBlinkB((b) => !b), speed);
+    return () => clearInterval(t);
+  }, [mode, speed]);
 
-  const activeAfterImage = (showMask && cvResults?.change_mask_base64) ? cvResults.change_mask_base64 : afterImg;
+  // keyboard nudging for swipe
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (mode !== 'swipe' || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (e.key === '[') setPos((p) => Math.max(0, p - 5));
+      if (e.key === ']') setPos((p) => Math.min(100, p + 5));
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [mode]);
+
+  const after = mask && cvResults?.change_mask_base64 ? cvResults.change_mask_base64 : afterImg;
+
+  const onPointer = (e: React.PointerEvent) => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return;
+    const x = ((e.clientX - r.left) / r.width) * 100;
+    const y = ((e.clientY - r.top) / r.height) * 100;
+    if (mode === 'lens') setLens({ x, y });
+    if (mode === 'swipe' && dragging.current) setPos(Math.max(0, Math.min(100, x)));
+  };
+
+  const Boxes = () => boxes && cvResults ? (
+    <>
+      {cvResults.events.map((ev) => (
+        <div key={ev.id} className="absolute border border-lichen pointer-events-none" style={{ left: `${(ev.bbox[0] / 512) * 100}%`, top: `${(ev.bbox[1] / 512) * 100}%`, width: `${(ev.bbox[2] / 512) * 100}%`, height: `${(ev.bbox[3] / 512) * 100}%`, boxShadow: '0 0 12px rgba(212, 255, 58,.5)' }}>
+          <span className="absolute -top-4 left-0 font-mono text-[9px] bg-lichen text-ink px-1 whitespace-nowrap">{ev.category} · {Math.round(ev.confidence * (ev.confidence <= 1 ? 100 : 1))}%</span>
+        </div>
+      ))}
+    </>
+  ) : null;
+
+  const empty = !beforeImg || !afterImg;
 
   return (
-    <div className="flex flex-col gap-3 glass-panel p-4 rounded-2xl border border-slate-800">
-      
-      {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-cyan-400" />
-          <h2 className="text-sm font-bold text-slate-100">SATELLITE CHANGE COMPARISON</h2>
+    <section className="plate p-4 md:p-5">
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
+        <div>
+          <div className="label">02 · Temporal comparison</div>
+          <h2 className="display text-3xl leading-none mt-1">Before <span className="italic text-signal">&amp;</span> after</h2>
         </div>
-
-        {/* View Mode Buttons */}
-        <div className="flex items-center gap-1 bg-slate-900/80 p-1 rounded-xl border border-slate-800 text-xs">
-          <button
-            onClick={() => setMode('slider')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors ${
-              mode === 'slider' ? 'bg-cyan-500/20 text-cyan-300 font-medium' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            <span>Slider</span>
-          </button>
-
-          <button
-            onClick={() => setMode('side')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors ${
-              mode === 'side' ? 'bg-cyan-500/20 text-cyan-300 font-medium' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Columns className="w-3.5 h-3.5" />
-            <span>Side-by-Side</span>
-          </button>
-
-          <button
-            onClick={() => setMode('flicker')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors ${
-              mode === 'flicker' ? 'bg-cyan-500/20 text-cyan-300 font-medium' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Flicker</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="seg">
+            {(['swipe', 'lens', 'split', 'blink'] as Mode[]).map((m) => (
+              <button key={m} data-on={mode === m} onClick={() => setMode(m)}>{m}</button>
+            ))}
+          </div>
+          <div className="seg">
+            <button data-on={mask} onClick={() => setMask(!mask)}>Δ mask</button>
+            <button data-on={boxes} onClick={() => setBoxes(!boxes)}>Events</button>
+          </div>
         </div>
-
-        {/* Change Mask Toggle */}
-        <button
-          onClick={() => setShowMask(!showMask)}
-          className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-semibold border transition-all ${
-            showMask
-              ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40 shadow-sm shadow-cyan-500/20'
-              : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
-          }`}
-        >
-          <Eye className="w-3.5 h-3.5" />
-          <span>Neon Mask: {showMask ? 'ON' : 'OFF'}</span>
-        </button>
       </div>
 
-      {/* Main View Area */}
-      <div className="relative w-full h-[360px] rounded-xl overflow-hidden bg-slate-950 border border-slate-800">
-        
-        {/* MODE 1: SLIDER SPLIT SCREEN */}
-        {mode === 'slider' && (
-          <div className="relative w-full h-full select-none">
-            <img
-              src={activeAfterImage}
-              alt="After Satellite Snapshot"
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-
-            <div
-              className="absolute inset-0 overflow-hidden border-r-2 border-cyan-400 shadow-2xl"
-              style={{ width: `${sliderPos}%` }}
-            >
-              <img
-                src={beforeImg}
-                alt="Before Satellite Snapshot"
-                className="absolute inset-0 w-full h-full object-cover max-w-none"
-                style={{ width: '100%', height: '100%' }}
-              />
-              <div className="absolute top-3 left-3 bg-slate-950/80 text-cyan-300 text-[11px] font-bold px-2.5 py-1 rounded-lg border border-cyan-500/30">
-                BEFORE ({fromDate})
-              </div>
-            </div>
-
-            <div className="absolute top-3 right-3 bg-slate-950/80 text-rose-300 text-[11px] font-bold px-2.5 py-1 rounded-lg border border-rose-500/30">
-              AFTER ({toDate})
-            </div>
-
-            <input
-              type="range"
-              min="0"
-              max="100"
-              value={sliderPos}
-              onChange={(e) => setSliderPos(Number(e.target.value))}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-20"
-            />
-          </div>
-        )}
-
-        {/* MODE 2: SIDE-BY-SIDE */}
-        {mode === 'side' && (
-          <div className="grid grid-cols-2 w-full h-full gap-1 p-1 bg-slate-950">
-            <div className="relative w-full h-full rounded-lg overflow-hidden border border-slate-800">
-              <img src={beforeImg} alt="Before" className="w-full h-full object-cover" />
-              <div className="absolute top-2 left-2 bg-slate-950/80 text-cyan-300 text-[10px] font-bold px-2 py-0.5 rounded border border-cyan-500/30">
-                BEFORE ({fromDate})
-              </div>
-            </div>
-            <div className="relative w-full h-full rounded-lg overflow-hidden border border-slate-800">
-              <img src={activeAfterImage} alt="After" className="w-full h-full object-cover" />
-              <div className="absolute top-2 left-2 bg-slate-950/80 text-rose-300 text-[10px] font-bold px-2 py-0.5 rounded border border-rose-500/30">
-                AFTER ({toDate})
-              </div>
+      <div
+        ref={ref}
+        onPointerMove={onPointer}
+        onPointerDown={(e) => { dragging.current = true; onPointer(e); }}
+        onPointerUp={() => { dragging.current = false; }}
+        onPointerLeave={() => { dragging.current = false; }}
+        className={`relative w-full aspect-[16/10] md:aspect-[16/9] overflow-hidden bg-ink border border-line select-none touch-none ${mode === 'swipe' ? 'cursor-ew-resize' : mode === 'lens' ? 'cursor-none' : ''} ${loading ? 'scanline' : ''}`}
+      >
+        {empty ? (
+          <div className="absolute inset-0 grid place-items-center text-center">
+            <div>
+              <div className="display italic text-2xl text-bone-dim">{loading ? 'Acquiring imagery…' : 'No imagery yet'}</div>
+              <div className="font-mono text-[10px] text-mute mt-2">Pick a site on the map or search for a place</div>
             </div>
           </div>
-        )}
+        ) : (
+          <>
+            {mode === 'swipe' && (
+              <>
+                <img src={after} alt="After" className="absolute inset-0 w-full h-full object-cover" draggable={false} />
+                <div className="absolute inset-0" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
+                  <img src={beforeImg} alt="Before" className="absolute inset-0 w-full h-full object-cover" draggable={false} />
+                </div>
+                <div className="absolute inset-0"><Boxes /></div>
+                <div className="absolute inset-y-0 w-px bg-signal" style={{ left: `${pos}%` }}>
+                  <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-9 h-9 rotate-45 bg-signal border-2 border-ink grid place-items-center">
+                    <span className="-rotate-45 font-mono text-[10px] font-bold text-ink">⇔</span>
+                  </div>
+                </div>
+                <Tag tone="before" className="top-3 left-3">T₀ · {fromDate}</Tag>
+                <Tag tone="after" className="top-3 right-3">T₁ · {toDate}</Tag>
+              </>
+            )}
 
-        {/* MODE 3: FLICKER TOGGLE */}
-        {mode === 'flicker' && (
-          <div className="relative w-full h-full">
-            <img
-              src={flickerState === 'before' ? beforeImg : activeAfterImage}
-              alt="Flicker Snapshot"
-              className="w-full h-full object-cover transition-opacity duration-150"
-            />
-            <div className="absolute top-3 left-3 bg-slate-950/90 text-slate-100 text-xs font-bold px-3 py-1 rounded-xl border border-slate-700 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>
-              <span>FLICKERING SNAPSHOT: {flickerState === 'before' ? `BEFORE (${fromDate})` : `AFTER (${toDate})`}</span>
-            </div>
+            {mode === 'lens' && (
+              <>
+                <img src={beforeImg} alt="Before" className="absolute inset-0 w-full h-full object-cover" draggable={false} />
+                <div
+                  className="absolute inset-0"
+                  style={{ clipPath: `circle(${lensSize / 2}px at ${lens.x}% ${lens.y}%)` }}
+                >
+                  <img src={after} alt="After" className="absolute inset-0 w-full h-full object-cover" draggable={false} />
+                  <Boxes />
+                </div>
+                <div className="absolute pointer-events-none rounded-full border-2 border-signal" style={{ left: `calc(${lens.x}% - ${lensSize / 2}px)`, top: `calc(${lens.y}% - ${lensSize / 2}px)`, width: lensSize, height: lensSize, boxShadow: '0 0 0 4000px rgba(10, 12, 18,.25), 0 0 30px rgba(157, 123, 255,.5)' }}>
+                  <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 font-mono text-[10px] bg-signal text-ink px-1.5 font-bold whitespace-nowrap">T₁ {toDate}</span>
+                </div>
+                <Tag tone="before" className="top-3 left-3">Base · T₀ {fromDate}</Tag>
+                <div className="absolute bottom-3 right-3 flex items-center gap-2 bg-ink/85 border border-line px-2 py-1 font-mono text-[10px]">
+                  Lens <input type="range" className="track w-20" min={80} max={320} value={lensSize} onChange={(e) => setLensSize(+e.target.value)} />
+                </div>
+              </>
+            )}
 
-            <div className="absolute bottom-3 right-3 bg-slate-950/90 p-2 rounded-xl border border-slate-800 text-[10px] flex items-center gap-2 text-slate-300">
-              <span>Speed:</span>
-              <input
-                type="range"
-                min="200"
-                max="1200"
-                step="100"
-                value={flickerSpeed}
-                onChange={(e) => setFlickerSpeed(Number(e.target.value))}
-                className="w-20 accent-cyan-400"
-              />
-              <span>{flickerSpeed}ms</span>
-            </div>
-          </div>
+            {mode === 'split' && (
+              <div className="absolute inset-0 grid grid-cols-2 gap-px bg-line">
+                <div className="relative overflow-hidden"><img src={beforeImg} alt="Before" className="w-full h-full object-cover" /><Tag tone="before" className="top-3 left-3">T₀ · {fromDate}</Tag></div>
+                <div className="relative overflow-hidden"><img src={after} alt="After" className="w-full h-full object-cover" /><div className="absolute inset-0"><Boxes /></div><Tag tone="after" className="top-3 left-3">T₁ · {toDate}</Tag></div>
+              </div>
+            )}
+
+            {mode === 'blink' && (
+              <>
+                <img src={blinkB ? beforeImg : after} alt="Blink" className="absolute inset-0 w-full h-full object-cover" />
+                {!blinkB && <div className="absolute inset-0"><Boxes /></div>}
+                <Tag tone={blinkB ? 'before' : 'after'} className="top-3 left-3">{blinkB ? `T₀ · ${fromDate}` : `T₁ · ${toDate}`}</Tag>
+                <div className="absolute bottom-3 right-3 flex items-center gap-2 bg-ink/85 border border-line px-2 py-1 font-mono text-[10px]">
+                  Rate <input type="range" className="track w-20" min={150} max={1500} step={50} value={speed} onChange={(e) => setSpeed(+e.target.value)} /> {speed}ms
+                </div>
+              </>
+            )}
+          </>
         )}
       </div>
 
-      {/* Summary Footer */}
-      {cvResults && (
-        <div className="flex flex-wrap items-center justify-between text-xs bg-slate-900/60 p-2.5 rounded-xl border border-slate-800">
-          <div className="flex items-center gap-4">
-            <div>
-              <span className="text-slate-400">Total Surface Delta: </span>
-              <span className="font-bold text-cyan-400">{cvResults.overall_change_pct}%</span>
-              <span className="text-slate-400"> ({cvResults.changed_area_km2} km²)</span>
-            </div>
-            <div>
-              <span className="text-slate-400">SSIM Index: </span>
-              <span className="font-semibold text-slate-200">{cvResults.structural_similarity}</span>
-            </div>
-          </div>
-          <div className="text-slate-400">
-            Detected Events: <span className="text-amber-400 font-bold">{cvResults.events.length} clusters</span>
-          </div>
-        </div>
-      )}
-    </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 mt-3 font-mono text-[10px] text-mute">
+        <span>{mode === 'swipe' ? 'Drag to swipe · [ ] to nudge' : mode === 'lens' ? 'Move the lens to peek into T₁' : mode === 'blink' ? 'Blink comparison: your eye catches the motion' : 'Side-by-side'}</span>
+        {cvResults && (
+          <span className="text-bone-dim">
+            {cvResults.events.length} change clusters · {cvResults.object_detection.new_structures_detected} new structures · {cvResults.object_detection.road_corridors_detected} road segments
+          </span>
+        )}
+      </div>
+    </section>
   );
 };

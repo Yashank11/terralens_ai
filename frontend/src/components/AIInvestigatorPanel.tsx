@@ -1,202 +1,177 @@
-import React, { useState } from 'react';
-import { Bot, Send, ShieldCheck, Sparkles, AlertCircle, FileText, CheckCircle2, Search, Cpu } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowUp, Copy, Check, ShieldCheck, MessagesSquare } from 'lucide-react';
 import type { EvidenceResults } from '../types';
 
-interface AIInvestigatorPanelProps {
-  onRunQuery: (query: string) => void;
-  reportText: string | null;
-  aiProvider: string | null;
+export interface ChatMsg { role: 'user' | 'agent'; text: string; provider?: string; at: number; error?: boolean }
+
+/** Tiny markdown renderer: headings, bullets, bold. */
+const Md: React.FC<{ text: string }> = ({ text }) => {
+  const inline = (s: string) => s.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
+    p.startsWith('**') ? <strong key={i} className="text-bone font-semibold">{p.slice(2, -2)}</strong> : <React.Fragment key={i}>{p}</React.Fragment>);
+  return (
+    <div className="space-y-1.5">
+      {text.split('\n').map((ln, i) => {
+        const t = ln.trim();
+        if (!t) return <div key={i} className="h-1" />;
+        if (/^#{1,4}\s/.test(t)) return <div key={i} className="label !text-signal pt-2">{t.replace(/^#+\s/, '')}</div>;
+        if (/^[-*•]\s/.test(t)) return <div key={i} className="flex gap-2"><span className="text-signal">▸</span><span>{inline(t.replace(/^[-*•]\s/, ''))}</span></div>;
+        if (/^\d+\.\s/.test(t)) return <div key={i} className="flex gap-2"><span className="font-mono text-signal">{t.match(/^\d+/)?.[0]}</span><span>{inline(t.replace(/^\d+\.\s/, ''))}</span></div>;
+        return <p key={i}>{inline(t)}</p>;
+      })}
+    </div>
+  );
+};
+
+const Steps = () => {
+  const steps = ['Aligning satellite tiles', 'Running change mask', 'Cross-checking public records', 'Composing findings'];
+  const [k, setK] = useState(0);
+  useEffect(() => { const t = setInterval(() => setK((x) => Math.min(x + 1, steps.length - 1)), 1400); return () => clearInterval(t); }, []);
+  return (
+    <div className="space-y-1 font-mono text-[11px]">
+      {steps.map((s, i) => (
+        <div key={s} className={i < k ? 'text-lichen' : i === k ? 'text-bone animate-pulse' : 'text-mute'}>
+          {i < k ? '✓' : i === k ? '◌' : '·'} {s}
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const Bubble: React.FC<{ m: ChatMsg }> = ({ m }) => {
+  const [copied, setCopied] = useState(false);
+  if (m.role === 'user') return (
+    <div className="flex justify-end rise"><div className="max-w-[85%] bg-bone text-ink text-xs px-3 py-2 rounded-[3px]">{m.text}</div></div>
+  );
+  return (
+    <div className="rise group">
+      <div className="flex items-center gap-2 mb-1">
+        <span className="label !text-signal">Investigator</span>
+        {m.provider && <span className="font-mono text-[9px] text-mute border border-line px-1">{m.provider}</span>}
+        <button className="ml-auto opacity-0 group-hover:opacity-100 text-mute hover:text-bone cursor-pointer" onClick={() => { navigator.clipboard.writeText(m.text); setCopied(true); setTimeout(() => setCopied(false), 1200); }}>
+          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+        </button>
+      </div>
+      <div className={`text-xs leading-relaxed border-l-2 pl-3 ${m.error ? 'border-alarm text-alarm' : 'border-signal text-bone-dim'}`}><Md text={m.text} /></div>
+      {m.provider && /offline|fallback/i.test(m.provider) && (
+        <div className="mt-2 ml-3 font-mono text-[10px] text-ochre border border-ochre/40 bg-ochre/5 px-2 py-1">
+          Canned reply: no live AI model answered. Set a GEMINI / GROQ / MISTRAL / OPENROUTER API key on the backend for real analysis.
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface Props {
+  locationName: string;
+  messages: ChatMsg[];
+  onAsk: (q: string) => void;
+  onClear: () => void;
   evidence: EvidenceResults | null;
   isInvestigating: boolean;
 }
 
-export const AIInvestigatorPanel: React.FC<AIInvestigatorPanelProps> = ({
-  onRunQuery,
-  reportText,
-  aiProvider,
-  evidence,
-  isInvestigating
-}) => {
-  const [inputQuery, setInputQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'report' | 'evidence'>('report');
+export const AIInvestigatorPanel: React.FC<Props> = ({ locationName, messages, onAsk, onClear, evidence, isInvestigating }) => {
+  const [q, setQ] = useState('');
+  const [tab, setTab] = useState<'chat' | 'evidence'>('chat');
+  const scroller = useRef<HTMLDivElement>(null);
+  const short = locationName.startsWith('Site ') ? 'this site' : locationName.replace(/^Near\s+/, '').replace(/\s*\(.*\)$/, '').split(',')[0];
 
-  const suggestedQueries = [
-    "What major environmental changes occurred around Bengaluru since 2023?",
-    "Find areas where forests disappeared in the Amazon sector.",
-    "Has the Dubai logistics corridor expanded?",
-    "Detect lake shrinkage and water body changes in Karnataka."
+  useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' }); }, [messages, isInvestigating]);
+
+  const suggestions = [
+    `What changed most around ${short}?`,
+    `Is vegetation in ${short} recovering or declining?`,
+    `Any signs of water stress near ${short}?`,
+    `Summarise construction activity in ${short}`,
   ];
+  const submit = (text: string) => { if (!text.trim() || isInvestigating) return; onAsk(text.trim()); setQ(''); setTab('chat'); };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (inputQuery.trim()) {
-      onRunQuery(inputQuery.trim());
-    }
-  };
-
+  const ev = evidence;
   return (
-    <div className="glass-panel p-5 rounded-2xl border border-slate-800 flex flex-col gap-4 h-full">
-      
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400">
-            <Bot className="w-5 h-5 animate-bounce-subtle" />
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-100">AI EARTH INVESTIGATOR AGENT</h3>
-            <p className="text-xs text-slate-400">Autonomous Geospatial Analysis & Evidence Verification</p>
+    <section className="plate flex flex-col h-[640px]">
+      <div className="p-4 pb-3 border-b border-line">
+        <div className="flex items-center justify-between">
+          <div className="label">05 · Field investigator</div>
+          <div className="seg">
+            <button data-on={tab === 'chat'} onClick={() => setTab('chat')}>Ask</button>
+            <button data-on={tab === 'evidence'} onClick={() => setTab('evidence')}>Evidence</button>
           </div>
         </div>
-
-        {aiProvider && (
-          <div className="flex items-center gap-1.5 bg-slate-900 px-2.5 py-1 rounded-full border border-slate-800 text-[11px] text-cyan-400 font-mono">
-            <Cpu className="w-3.5 h-3.5" />
-            <span>{aiProvider}</span>
-          </div>
-        )}
+        <h2 className="display text-3xl leading-none mt-1">Ask the <span className="italic text-signal">ground</span></h2>
       </div>
 
-      {/* Suggested Prompt Pills */}
-      <div className="flex flex-wrap gap-1.5">
-        {suggestedQueries.map((q, idx) => (
-          <button
-            key={idx}
-            onClick={() => {
-              setInputQuery(q);
-              onRunQuery(q);
-            }}
-            className="text-[11px] bg-slate-900/90 hover:bg-slate-800 text-slate-300 hover:text-cyan-300 px-2.5 py-1 rounded-lg border border-slate-800 transition-colors text-left"
-          >
-            💡 {q}
-          </button>
-        ))}
-      </div>
-
-      {/* Query Input Box */}
-      <form onSubmit={handleSubmit} className="flex gap-2">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input
-            type="text"
-            value={inputQuery}
-            onChange={(e) => setInputQuery(e.target.value)}
-            placeholder="Ask the AI agent any earth investigation question..."
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={isInvestigating}
-          className="flex items-center gap-1.5 px-4 py-2 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl transition-colors"
-        >
-          <Send className="w-3.5 h-3.5" />
-          <span>{isInvestigating ? 'Analyzing...' : 'Investigate'}</span>
-        </button>
-      </form>
-
-      {/* Tab Switcher */}
-      <div className="flex items-center gap-2 border-b border-slate-800 text-xs pt-1">
-        <button
-          onClick={() => setActiveTab('report')}
-          className={`flex items-center gap-1.5 pb-2 border-b-2 font-medium transition-colors ${
-            activeTab === 'report' ? 'border-cyan-400 text-cyan-400' : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <FileText className="w-3.5 h-3.5" />
-          <span>Intelligence Report</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('evidence')}
-          className={`flex items-center gap-1.5 pb-2 border-b-2 font-medium transition-colors ${
-            activeTab === 'evidence' ? 'border-cyan-400 text-cyan-400' : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>Evidence Verification</span>
-        </button>
-      </div>
-
-      {/* Content Display Area */}
-      <div className="flex-1 overflow-y-auto max-h-[340px] pr-1">
-        
-        {isInvestigating && (
-          <div className="flex flex-col items-center justify-center p-8 gap-3 text-slate-400 text-xs">
-            <Sparkles className="w-6 h-6 text-cyan-400 animate-spin" />
-            <span>AI Agent executing geospatial tools, satellite tile alignment, and news evidence cross-check...</span>
-          </div>
+      <div ref={scroller} className="flex-1 overflow-y-auto p-4 space-y-4">
+        {tab === 'chat' && (
+          <>
+            {messages.length === 0 && (
+              <div className="text-center py-6">
+                <MessagesSquare className="w-8 h-8 mx-auto text-mute" />
+                <p className="text-xs text-mute mt-2">Ask anything about <span className="text-bone">{short}</span> between your T₀ and T₁ dates.</p>
+              </div>
+            )}
+            {messages.map((m) => <Bubble key={m.at} m={m} />)}
+            {isInvestigating && <div className="border-l-2 border-line pl-3"><Steps /></div>}
+          </>
         )}
 
-        {!isInvestigating && activeTab === 'report' && reportText && (
-          <div className="prose prose-invert prose-xs max-w-none space-y-3">
-            {reportText.split('\n\n').map((paragraph, i) => (
-              <div key={i} className="bg-slate-950/70 p-3 rounded-xl border border-slate-800 text-slate-300 text-xs leading-relaxed">
-                {paragraph}
+        {tab === 'evidence' && (!ev ? <p className="text-xs text-mute">Evidence appears after a site survey.</p> : (
+          <div className="space-y-4 text-xs">
+            <div>
+              <div className="flex items-baseline justify-between">
+                <span className="label">Confidence</span>
+                <span className="display text-5xl text-lichen leading-none">{ev.evidence_confidence_score}<span className="text-xl">%</span></span>
               </div>
-            ))}
-          </div>
-        )}
-
-        {!isInvestigating && activeTab === 'evidence' && evidence && (
-          <div className="flex flex-col gap-3 text-xs">
-            {/* Confidence Score Bar */}
-            <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-emerald-400" />
-                <div>
-                  <span className="font-bold text-slate-100">Evidence Confidence Score</span>
-                  <p className="text-[11px] text-slate-400">Satellite + Computer Vision + Public Records</p>
-                </div>
-              </div>
-              <span className="text-lg font-extrabold text-emerald-400">{evidence.evidence_confidence_score}%</span>
-            </div>
-
-            {/* Tripartite Verification Status */}
-            <div className="grid grid-cols-1 gap-2">
-              <div className="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800 flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-cyan-400 mt-0.5" />
-                <div>
-                  <span className="font-bold text-cyan-300 text-[11px]">OBSERVED (Satellite CV)</span>
-                  <p className="text-slate-300 text-[11px] mt-0.5">{evidence.verification_status.observed}</p>
-                </div>
-              </div>
-
-              <div className="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-400 mt-0.5" />
-                <div>
-                  <span className="font-bold text-amber-300 text-[11px]">INFERRED (AI Reasoning)</span>
-                  <p className="text-slate-300 text-[11px] mt-0.5">{evidence.verification_status.inferred}</p>
-                </div>
-              </div>
-
-              <div className="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800 flex items-start gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-400 mt-0.5" />
-                <div>
-                  <span className="font-bold text-emerald-300 text-[11px]">CONFIRMED (Public Media & News)</span>
-                  <p className="text-slate-300 text-[11px] mt-0.5">{evidence.verification_status.confirmed}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* External News Items */}
-            <div className="space-y-2 mt-1">
-              <h4 className="font-bold text-slate-400 text-[11px] uppercase tracking-wider">Supporting Public Evidence Records</h4>
-              {evidence.evidence_items.map((item, idx) => (
-                <div key={idx} className="bg-slate-950 p-2.5 rounded-xl border border-slate-800">
-                  <div className="flex items-center justify-between font-bold text-slate-200 text-xs">
-                    <span>{item.title}</span>
-                    <span className="text-[10px] text-cyan-400">{item.date}</span>
+              <div className="mt-3 space-y-2">
+                {[
+                  { k: 'Satellite', v: ev.breakdown.satellite_evidence_confidence, c: '#e9e7f2' },
+                  { k: 'Computer vision', v: ev.breakdown.computer_vision_confidence, c: '#9d7bff' },
+                  { k: 'Public records', v: ev.breakdown.external_evidence_confidence, c: '#d4ff3a' },
+                ].map((b) => (
+                  <div key={b.k}>
+                    <div className="flex justify-between font-mono text-[10px] text-bone-dim"><span>{b.k}</span><span>{b.v}%</span></div>
+                    <div className="h-1 bg-line mt-1"><div className="h-full" style={{ width: `${b.v}%`, background: b.c, transition: 'width 1s' }} /></div>
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-1">{item.snippet}</p>
-                  <div className="text-[10px] text-slate-500 mt-1">Source: {item.source} ({item.type})</div>
+                ))}
+              </div>
+            </div>
+            <div className="grid gap-px bg-line border border-line">
+              {[
+                { k: 'Observed', v: ev.verification_status.observed, c: 'text-bone' },
+                { k: 'Inferred', v: ev.verification_status.inferred, c: 'text-ochre' },
+                { k: 'Confirmed', v: ev.verification_status.confirmed, c: 'text-lichen' },
+              ].map((s) => (
+                <div key={s.k} className="bg-ink-2 p-2.5">
+                  <div className={`label !text-[9px] ${s.c}`}>{s.k}</div>
+                  <div className="text-bone-dim mt-0.5">{s.v}</div>
+                </div>
+              ))}
+            </div>
+            <div className="space-y-2">
+              <div className="label flex items-center gap-1"><ShieldCheck className="w-3 h-3" />Records</div>
+              {ev.evidence_items.map((it, k) => (
+                <div key={k} className="border border-line p-2.5">
+                  <div className="flex justify-between gap-2"><span className="font-semibold text-bone">{it.title}</span><span className="font-mono text-[10px] text-signal shrink-0">{it.date}</span></div>
+                  <p className="text-bone-dim mt-1">{it.snippet}</p>
+                  <div className="font-mono text-[9px] text-mute mt-1">{it.source} · {it.type} · rel {Math.round(it.relevance_score * 100)}%</div>
                 </div>
               ))}
             </div>
           </div>
-        )}
-
+        ))}
       </div>
-    </div>
+
+      <div className="p-3 border-t border-line">
+        <div className="flex gap-1.5 overflow-x-auto pb-2 -mx-1 px-1">
+          {suggestions.map((s) => (
+            <button key={s} onClick={() => submit(s)} disabled={isInvestigating} className="shrink-0 text-[11px] border border-line px-2 py-1 rounded-[3px] text-bone-dim hover:text-bone hover:border-signal cursor-pointer disabled:opacity-40">{s}</button>
+          ))}
+        </div>
+        <form onSubmit={(e) => { e.preventDefault(); submit(q); }} className="flex gap-2">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this site…" className="field flex-1 !py-2" />
+          <button type="submit" className="btn-signal !px-2.5" disabled={isInvestigating || !q.trim()}><ArrowUp className="w-4 h-4" /></button>
+        </form>
+        {messages.length > 0 && <button onClick={onClear} className="font-mono text-[10px] text-mute hover:text-bone mt-2 cursor-pointer">Clear conversation</button>}
+      </div>
+    </section>
   );
 };

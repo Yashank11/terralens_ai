@@ -4,6 +4,24 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 
+CREATOR = {
+    "name": "Yashank Rajvanshi",
+    "email": "yashank1103@gmail.com",
+    "github": "github.com/Yashank11",
+    "linkedin": "linkedin.com/in/yashank-rajvanshi-a562a1226",
+}
+
+
+def _footer(canvas, doc):
+    canvas.saveState()
+    canvas.setStrokeColor(colors.HexColor('#CBD5E1'))
+    canvas.line(36, 30, doc.pagesize[0] - 36, 30)
+    canvas.setFont('Helvetica', 7.5)
+    canvas.setFillColor(colors.HexColor('#64748B'))
+    canvas.drawString(36, 19, f"TerraLens, created by {CREATOR['name']} · {CREATOR['email']} · {CREATOR['github']}")
+    canvas.drawRightString(doc.pagesize[0] - 36, 19, f"Page {doc.page}")
+    canvas.restoreState()
+
 def generate_pdf_report(investigation_data: dict) -> bytes:
     """Generates printable PDF Intelligence Report from investigation results."""
     buffer = io.BytesIO()
@@ -42,6 +60,7 @@ def generate_pdf_report(investigation_data: dict) -> bytes:
     
     # Title Header
     story.append(Paragraph("TERRALENS AI — EARTH INTELLIGENCE REPORT", title_style))
+    story.append(Paragraph(f"Prepared with TerraLens · created by <b>{CREATOR['name']}</b>", body_style))
     story.append(HRFlowable(width="100%", thickness=2, color=colors.HexColor('#2563EB'), spaceBefore=6, spaceAfter=12))
     
     loc = investigation_data.get("location", {})
@@ -101,7 +120,15 @@ def generate_pdf_report(investigation_data: dict) -> bytes:
         if para.strip():
             story.append(Paragraph(para.replace("\n", "<br/>"), body_style))
             story.append(Spacer(1, 6))
-            
-    doc.build(story)
+
+    # About the creator
+    story.append(Paragraph("ABOUT THE CREATOR", h2_style))
+    story.append(Paragraph(
+        f"<b>{CREATOR['name']}</b><br/>"
+        f"{CREATOR['email']} · {CREATOR['github']} · {CREATOR['linkedin']}",
+        body_style,
+    ))
+
+    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
     buffer.seek(0)
     return buffer.getvalue()

@@ -1,134 +1,79 @@
-import React, { useState } from 'react';
-import { Clock, Play, Pause, ChevronLeft, ChevronRight, Info } from 'lucide-react';
-import type { TimelineResponse, TimelineFrame } from '../types';
+import React, { useEffect, useState } from 'react';
+import { Play, Pause, ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import type { TimelineResponse } from '../types';
 
-interface EarthTimelineProps {
-  timelineData: TimelineResponse | null;
-  isLoading: boolean;
-}
+export const EarthTimeline: React.FC<{ timelineData: TimelineResponse | null; isLoading: boolean }> = ({ timelineData, isLoading }) => {
+  const [i, setI] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [rate, setRate] = useState(1200);
+  const frames = timelineData?.timeline_frames ?? [];
+  const cur = frames[i];
 
-export const EarthTimeline: React.FC<EarthTimelineProps> = ({ timelineData, isLoading }) => {
-  const [selectedIdx, setSelectedIdx] = useState<number>(0);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-
-  const frames: TimelineFrame[] = timelineData?.timeline_frames || [];
-  const currentFrame = frames[selectedIdx];
-
-  React.useEffect(() => {
-    if (!isPlaying || frames.length === 0) return;
-    const timer = setInterval(() => {
-      setSelectedIdx((prev) => (prev + 1) % frames.length);
-    }, 1500);
-    return () => clearInterval(timer);
-  }, [isPlaying, frames.length]);
-
-  if (isLoading) {
-    return (
-      <div className="glass-panel p-6 rounded-2xl border border-slate-800 flex items-center justify-center gap-3 text-slate-400 text-sm">
-        <Clock className="w-5 h-5 text-cyan-400 animate-spin" />
-        <span>Synthesizing Multi-Year Earth Timeline Stack (2018–2026)...</span>
-      </div>
-    );
-  }
-
-  if (frames.length === 0) {
-    return null;
-  }
+  useEffect(() => { setI(0); }, [timelineData]);
+  useEffect(() => {
+    if (!playing || !frames.length) return;
+    const t = setInterval(() => setI((p) => (p + 1) % frames.length), rate);
+    return () => clearInterval(t);
+  }, [playing, frames.length, rate]);
 
   return (
-    <div className="glass-panel p-5 rounded-2xl border border-slate-800 flex flex-col gap-4">
-      
-      {/* Timeline Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Clock className="w-5 h-5 text-cyan-400" />
-          <h3 className="text-base font-bold text-slate-100">EARTH TIMELINE (2018 ➔ 2026)</h3>
+    <section className="plate p-4 md:p-5">
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
+        <div>
+          <div className="label">03 · Deep time</div>
+          <h2 className="display text-3xl leading-none mt-1">A site, <span className="italic text-lichen">year by year</span></h2>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsPlaying(!isPlaying)}
-            className="flex items-center gap-1.5 px-3 py-1 bg-cyan-600/20 text-cyan-400 hover:bg-cyan-600/30 border border-cyan-500/30 rounded-xl text-xs font-semibold transition-colors"
-          >
-            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{isPlaying ? 'Pause Story' : 'Play Evolution'}</span>
+          <select value={rate} onChange={(e) => setRate(+e.target.value)} className="field !py-1 font-mono">
+            <option value={2000}>0.5×</option><option value={1200}>1×</option><option value={600}>2×</option><option value={300}>4×</option>
+          </select>
+          <button className="btn-signal" disabled={!frames.length} onClick={() => setPlaying(!playing)}>
+            {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}{playing ? 'Pause' : 'Play'}
           </button>
         </div>
       </div>
 
-      {/* Snapshot Preview & Event Story Card */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-950/80 p-3 rounded-xl border border-slate-800 items-center">
-        <div className="relative w-full h-44 rounded-lg overflow-hidden border border-slate-800 md:col-span-1">
-          {currentFrame && (
-            <>
-              <img
-                src={currentFrame.image_base64}
-                alt={`Timeline ${currentFrame.year}`}
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute top-2 left-2 bg-slate-950/90 text-cyan-300 font-bold text-xs px-2.5 py-0.5 rounded border border-cyan-500/30">
-                {currentFrame.year}
+      {isLoading || !cur ? (
+        <div className="relative h-64 border border-line grid place-items-center scanline overflow-hidden">
+          <div className="display italic text-xl text-bone-dim">{isLoading ? 'Stacking 2018 → 2026 imagery…' : 'No timeline loaded'}</div>
+        </div>
+      ) : (
+        <>
+          <div className="grid md:grid-cols-5 gap-4">
+            <div className="md:col-span-3 relative aspect-[4/3] border border-line overflow-hidden bg-ink">
+              {frames.map((f, k) => (
+                <img key={f.year} src={f.image_base64} alt={String(f.year)} className="absolute inset-0 w-full h-full object-cover transition-opacity duration-500" style={{ opacity: k === i ? 1 : 0 }} />
+              ))}
+              <div className="absolute bottom-0 left-0 p-3">
+                <div className="display text-7xl leading-none text-bone drop-shadow-[0_2px_10px_rgba(0,0,0,.8)]">{cur.year}</div>
               </div>
-            </>
-          )}
-        </div>
-
-        <div className="md:col-span-2 flex flex-col gap-2">
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <Info className="w-4 h-4 text-cyan-400" />
-            <span>AI Landscape Evolution Milestone — {currentFrame?.year}</span>
+              <a href={cur.image_base64} download={`terralens_${cur.year}.png`} className="absolute top-2 right-2 btn !bg-ink/80" title="Download frame"><Download className="w-3.5 h-3.5" /></a>
+            </div>
+            <div className="md:col-span-2 flex flex-col">
+              <div className="label">Observed milestone</div>
+              <p key={cur.year} className="display text-2xl leading-snug mt-2 rise">“{cur.milestone}”</p>
+              <div className="mt-auto pt-4 font-mono text-[10px] text-mute space-y-1">
+                <div>SITE · {timelineData?.location.name}</div>
+                <div>FRAME {String(i + 1).padStart(2, '0')} / {String(frames.length).padStart(2, '0')} · {cur.date}</div>
+              </div>
+            </div>
           </div>
-          <p className="text-sm text-slate-200 font-medium bg-slate-900/90 p-3 rounded-xl border border-slate-800">
-            "{currentFrame?.milestone}"
-          </p>
-          <div className="text-xs text-slate-500 flex items-center justify-between">
-            <span>Location: {timelineData?.location.name}</span>
-            <span>Frame {selectedIdx + 1} of {frames.length}</span>
+
+          {/* filmstrip */}
+          <div className="mt-4 flex items-center gap-2">
+            <button className="btn !px-1.5" onClick={() => setI((p) => Math.max(0, p - 1))}><ChevronLeft className="w-4 h-4" /></button>
+            <div className="flex-1 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${frames.length}, minmax(0,1fr))` }}>
+              {frames.map((f, k) => (
+                <button key={f.year} onClick={() => { setI(k); setPlaying(false); }} className={`group relative aspect-square overflow-hidden border cursor-pointer transition ${k === i ? 'border-signal ring-1 ring-signal' : 'border-line opacity-60 hover:opacity-100'}`}>
+                  <img src={f.image_base64} alt="" className="w-full h-full object-cover" />
+                  <span className={`absolute bottom-0 inset-x-0 font-mono text-[9px] text-center py-0.5 ${k === i ? 'bg-signal text-ink font-bold' : 'bg-ink/80 text-bone-dim'}`}>{f.year}</span>
+                </button>
+              ))}
+            </div>
+            <button className="btn !px-1.5" onClick={() => setI((p) => Math.min(frames.length - 1, p + 1))}><ChevronRight className="w-4 h-4" /></button>
           </div>
-        </div>
-      </div>
-
-      {/* Interactive Timeline Track Control */}
-      <div className="flex flex-col gap-2 pt-2">
-        <div className="flex items-center justify-between text-xs text-slate-400 font-mono px-1">
-          {frames.map((f, i) => (
-            <span
-              key={f.year}
-              onClick={() => setSelectedIdx(i)}
-              className={`cursor-pointer transition-all ${
-                i === selectedIdx ? 'text-cyan-400 font-bold scale-110' : 'hover:text-slate-200'
-              }`}
-            >
-              {f.year}
-            </span>
-          ))}
-        </div>
-
-        <div className="relative flex items-center">
-          <button
-            onClick={() => setSelectedIdx((prev) => Math.max(0, prev - 1))}
-            className="p-1 text-slate-400 hover:text-slate-100"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          
-          <input
-            type="range"
-            min="0"
-            max={frames.length - 1}
-            value={selectedIdx}
-            onChange={(e) => setSelectedIdx(Number(e.target.value))}
-            className="w-full h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-400"
-          />
-
-          <button
-            onClick={() => setSelectedIdx((prev) => Math.min(frames.length - 1, prev + 1))}
-            className="p-1 text-slate-400 hover:text-slate-100"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
-        </div>
-      </div>
-
-    </div>
+        </>
+      )}
+    </section>
   );
 };
